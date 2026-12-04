@@ -102,7 +102,14 @@ func (s *Store) ResolveUser(ctx context.Context, id string) (auth.Principal, err
 	return auth.Principal{Type: auth.PrincipalUser, ID: u.ID, Email: u.Email, Name: u.Name, PictureURL: u.PictureUrl}, nil
 }
 func (s *Store) UpsertGoogleUser(ctx context.Context, id, email, name, googleSub, pictureURL string) (auth.Principal, error) {
-	err := s.q.UpsertGoogleUser(ctx, dbsqlc.UpsertGoogleUserParams{ID: id, Email: email, Name: name, GoogleSub: pgtype.Text{String: googleSub, Valid: true}, PictureUrl: pictureURL})
+	deactivated, err := s.q.IsSignInDeactivated(ctx, dbsqlc.IsSignInDeactivatedParams{GoogleSub: pgtype.Text{String: googleSub, Valid: true}, Email: email})
+	if err != nil {
+		return auth.Principal{}, err
+	}
+	if deactivated {
+		return auth.Principal{}, repo.ErrUserDeactivated
+	}
+	err = s.q.UpsertGoogleUser(ctx, dbsqlc.UpsertGoogleUserParams{ID: id, Email: email, Name: name, GoogleSub: pgtype.Text{String: googleSub, Valid: true}, PictureUrl: pictureURL})
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "users_email_key" {
 		existing, err := s.q.GetGoogleSubByEmail(ctx, email)
@@ -115,6 +122,19 @@ func (s *Store) UpsertGoogleUser(ctx context.Context, id, email, name, googleSub
 		return auth.Principal{}, err
 	}
 	u, err := s.q.GetUserByGoogleSub(ctx, pgtype.Text{String: googleSub, Valid: true})
+	if err != nil {
+		return auth.Principal{}, err
+	}
+	if u.DeactivatedAt.Valid {
+		return auth.Principal{}, repo.ErrUserDeactivated
+	}
+	return auth.Principal{Type: auth.PrincipalUser, ID: u.ID, Email: u.Email, Name: u.Name, PictureURL: u.PictureUrl}, nil
+}
+func (s *Store) ResolveActiveUser(ctx context.Context, id string) (auth.Principal, error) {
+	u, err := s.q.GetActiveUserByID(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return auth.Principal{}, repo.ErrNotFound
+	}
 	if err != nil {
 		return auth.Principal{}, err
 	}

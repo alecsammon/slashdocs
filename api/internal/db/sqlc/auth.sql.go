@@ -11,6 +11,31 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const getActiveUserByID = `-- name: GetActiveUserByID :one
+SELECT id, email, name, picture_url FROM users WHERE id = $1 AND deactivated_at IS NULL
+`
+
+type GetActiveUserByIDRow struct {
+	ID         string
+	Email      string
+	Name       string
+	PictureUrl string
+}
+
+// The user of a session, MCP access token or CLI credential. A user whom SCIM
+// deactivated no longer authenticates.
+func (q *Queries) GetActiveUserByID(ctx context.Context, id string) (GetActiveUserByIDRow, error) {
+	row := q.db.QueryRow(ctx, getActiveUserByID, id)
+	var i GetActiveUserByIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Name,
+		&i.PictureUrl,
+	)
+	return i, err
+}
+
 const getGoogleSubByEmail = `-- name: GetGoogleSubByEmail :one
 SELECT google_sub FROM users WHERE email=$1
 `
@@ -23,7 +48,12 @@ func (q *Queries) GetGoogleSubByEmail(ctx context.Context, email string) (pgtype
 }
 
 const getSignedInUserByEmail = `-- name: GetSignedInUserByEmail :one
-SELECT id,email,name,picture_url FROM users WHERE email=$1 AND google_sub IS NOT NULL
+SELECT id,email,name,picture_url FROM users
+WHERE lower(email)=lower($1)
+  AND (google_sub IS NOT NULL OR scim_provisioned_at IS NOT NULL)
+  AND deactivated_at IS NULL
+ORDER BY google_sub IS NULL, id
+LIMIT 1
 `
 
 type GetSignedInUserByEmailRow struct {
@@ -33,8 +63,9 @@ type GetSignedInUserByEmailRow struct {
 	PictureUrl string
 }
 
-func (q *Queries) GetSignedInUserByEmail(ctx context.Context, email string) (GetSignedInUserByEmailRow, error) {
-	row := q.db.QueryRow(ctx, getSignedInUserByEmail, email)
+// A user who signed in, or whom SCIM provisioned and has not deactivated.
+func (q *Queries) GetSignedInUserByEmail(ctx context.Context, lower string) (GetSignedInUserByEmailRow, error) {
+	row := q.db.QueryRow(ctx, getSignedInUserByEmail, lower)
 	var i GetSignedInUserByEmailRow
 	err := row.Scan(
 		&i.ID,
@@ -46,14 +77,15 @@ func (q *Queries) GetSignedInUserByEmail(ctx context.Context, email string) (Get
 }
 
 const getUserByGoogleSub = `-- name: GetUserByGoogleSub :one
-SELECT id,email,name,picture_url FROM users WHERE google_sub=$1
+SELECT id,email,name,picture_url,deactivated_at FROM users WHERE google_sub=$1
 `
 
 type GetUserByGoogleSubRow struct {
-	ID         string
-	Email      string
-	Name       string
-	PictureUrl string
+	ID            string
+	Email         string
+	Name          string
+	PictureUrl    string
+	DeactivatedAt pgtype.Timestamptz
 }
 
 func (q *Queries) GetUserByGoogleSub(ctx context.Context, googleSub pgtype.Text) (GetUserByGoogleSubRow, error) {
@@ -64,6 +96,7 @@ func (q *Queries) GetUserByGoogleSub(ctx context.Context, googleSub pgtype.Text)
 		&i.Email,
 		&i.Name,
 		&i.PictureUrl,
+		&i.DeactivatedAt,
 	)
 	return i, err
 }
@@ -116,6 +149,28 @@ func (q *Queries) InsertPlaceholderUser(ctx context.Context, arg InsertPlacehold
 	return err
 }
 
+const isSignInDeactivated = `-- name: IsSignInDeactivated :one
+SELECT EXISTS(
+  SELECT 1 FROM users
+  WHERE deactivated_at IS NOT NULL
+    AND (google_sub = $1 OR (lower(email) = lower($2::text) AND google_sub IS NULL))
+)::bool
+`
+
+type IsSignInDeactivatedParams struct {
+	GoogleSub pgtype.Text
+	Email     string
+}
+
+// Whether the user that a sign-in would update or claim is deactivated. Then
+// the sign-in writes nothing.
+func (q *Queries) IsSignInDeactivated(ctx context.Context, arg IsSignInDeactivatedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, isSignInDeactivated, arg.GoogleSub, arg.Email)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const relinkUserIdentity = `-- name: RelinkUserIdentity :execrows
 UPDATE users SET google_sub = $1
 WHERE users.google_sub = $2 AND NOT EXISTS (SELECT 1 FROM users taken WHERE taken.google_sub = $1)
@@ -137,7 +192,7 @@ func (q *Queries) RelinkUserIdentity(ctx context.Context, arg RelinkUserIdentity
 const resolveCLIToken = `-- name: ResolveCLIToken :one
 SELECT 'user'::text AS principal_type, u.id, u.email, u.name, u.picture_url
 FROM cli_credentials c JOIN users u ON u.id=c.user_id
-WHERE c.token_hash=$1 AND c.revoked_at IS NULL
+WHERE c.token_hash=$1 AND c.revoked_at IS NULL AND u.deactivated_at IS NULL
 `
 
 type ResolveCLITokenRow struct {
@@ -193,7 +248,7 @@ func (q *Queries) ResolveServiceAccountToken(ctx context.Context, tokenHash stri
 const searchContacts = `-- name: SearchContacts :many
 SELECT id,email,name,picture_url
 FROM users
-WHERE google_sub IS NOT NULL
+WHERE (google_sub IS NOT NULL OR scim_provisioned_at IS NOT NULL) AND deactivated_at IS NULL
   AND (
     lower(email) LIKE '%' || lower($1) || '%'
     OR lower(name) LIKE '%' || lower($1) || '%'
@@ -269,7 +324,7 @@ func (q *Queries) SearchContacts(ctx context.Context, arg SearchContactsParams) 
 const searchUsersByEmail = `-- name: SearchUsersByEmail :many
 SELECT id,email,name,picture_url
 FROM users
-WHERE google_sub IS NOT NULL
+WHERE (google_sub IS NOT NULL OR scim_provisioned_at IS NOT NULL) AND deactivated_at IS NULL
   AND (
     lower(email) LIKE '%' || lower($1) || '%'
     OR lower(name) LIKE '%' || lower($1) || '%'
@@ -294,6 +349,8 @@ type SearchUsersByEmailRow struct {
 	PictureUrl string
 }
 
+// The predicate on google_sub, scim_provisioned_at and deactivated_at matches
+// the partial trigram indexes idx_users_email_trgm and idx_users_name_trgm.
 func (q *Queries) SearchUsersByEmail(ctx context.Context, lower string) ([]SearchUsersByEmailRow, error) {
 	rows, err := q.db.Query(ctx, searchUsersByEmail, lower)
 	if err != nil {
@@ -342,8 +399,8 @@ const upsertGoogleUser = `-- name: UpsertGoogleUser :exec
 
 WITH updated AS (
   UPDATE users
-  SET email=$2, name=$3, google_sub=$4, picture_url=$5
-  WHERE google_sub=$4 OR (email=$2 AND google_sub IS NULL)
+  SET email=$2, name=$3, google_sub=$4, picture_url=$5, updated_at=now()
+  WHERE google_sub=$4 OR (lower(email)=lower($2) AND google_sub IS NULL)
   RETURNING id
 )
 INSERT INTO users(id,email,name,google_sub,picture_url)
@@ -360,6 +417,8 @@ type UpsertGoogleUserParams struct {
 }
 
 // nosemgrep: detected-google-gcm-service-account - slashdocs-native principal type/table, not a Google credential.
+// A first sign-in claims a placeholder or SCIM-provisioned user by email. The
+// identity provider may spell the email with other capitals than SCIM did.
 func (q *Queries) UpsertGoogleUser(ctx context.Context, arg UpsertGoogleUserParams) error {
 	_, err := q.db.Exec(ctx, upsertGoogleUser,
 		arg.ID,

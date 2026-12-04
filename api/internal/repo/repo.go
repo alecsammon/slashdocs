@@ -81,6 +81,45 @@ type EmailIdentityConflictError struct {
 
 func (e *EmailIdentityConflictError) Error() string { return "email_identity_conflict" }
 
+// ErrUserDeactivated reports a sign-in by a user whom SCIM deactivated.
+var ErrUserDeactivated = errors.New("user deactivated")
+
+// SCIMUser is a user as SCIM provisioning sees them. UserName is the SCIM
+// userName, which is the email of a user that SCIM did not create.
+type SCIMUser struct {
+	ID         string
+	UserName   string
+	ExternalID string
+	Email      string
+	Name       string
+	GivenName  string
+	FamilyName string
+	Active     bool
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
+// SCIMUserInput is every SCIM attribute of a user that a create or a replace
+// writes. Email is required: slashdocs knows people by email.
+type SCIMUserInput struct {
+	UserName   string
+	ExternalID string
+	Email      string
+	Name       string
+	GivenName  string
+	FamilyName string
+	Active     bool
+}
+
+// SCIMUserFilter narrows a SCIM list to the users whose attribute equals the
+// value. An empty field does not narrow it.
+type SCIMUserFilter struct {
+	ID         string
+	UserName   string
+	ExternalID string
+	Email      string
+}
+
 // MaxHTMLBytes caps the HTML of a document.
 const MaxHTMLBytes = 50 << 20
 
@@ -731,8 +770,12 @@ type Repository interface {
 	Inbox(ctx context.Context, principal auth.Principal, offset int) ([]InboxItem, error)
 	ResolveBearerToken(ctx context.Context, tokenHash string) (auth.Principal, error)
 	ResolveUser(ctx context.Context, id string) (auth.Principal, error)
+	// ResolveActiveUser is ResolveUser for authentication: it returns
+	// ErrNotFound for a user whom SCIM deactivated.
+	ResolveActiveUser(ctx context.Context, id string) (auth.Principal, error)
 	// UpsertGoogleUser returns *EmailIdentityConflictError when the email
-	// belongs to a user with another identity key.
+	// belongs to a user with another identity key, and ErrUserDeactivated when
+	// SCIM deactivated the user.
 	UpsertGoogleUser(ctx context.Context, id, email, name, googleSub, pictureURL string) (auth.Principal, error)
 	// RelinkUserIdentity moves the user with identity key from to key to. It
 	// returns ErrNotFound when no user has key from, or a user already has key to.
@@ -792,6 +835,23 @@ type Repository interface {
 	SearchUsersByEmail(ctx context.Context, query string) ([]auth.Principal, error)
 	SearchContacts(ctx context.Context, caller auth.Principal, query string) ([]auth.Principal, error)
 	EnsureUserByEmail(ctx context.Context, email string) (auth.Principal, error)
+	// SCIMGetUser returns ErrNotFound for a missing user or one that SCIM
+	// deleted.
+	SCIMGetUser(ctx context.Context, id string) (SCIMUser, error)
+	// SCIMListUsers returns a page of the users that match the filter, and
+	// how many users match it in all.
+	SCIMListUsers(ctx context.Context, filter SCIMUserFilter, offset, limit int) ([]SCIMUser, int, error)
+	// SCIMCreateUser provisions a user. When a user who is not linked to
+	// SCIM, or whom SCIM deleted, has the email or the userName, it adopts
+	// them, so their documents stay theirs. It returns ErrConflict when a
+	// linked user already has the userName or the email.
+	SCIMCreateUser(ctx context.Context, in SCIMUserInput) (SCIMUser, error)
+	// SCIMReplaceUser writes every SCIM attribute of a user and links them to
+	// SCIM. It returns ErrNotFound as SCIMGetUser does, and ErrConflict when
+	// another user has the userName or the email.
+	SCIMReplaceUser(ctx context.Context, id string, in SCIMUserInput) (SCIMUser, error)
+	// SCIMDeleteUser deactivates a user and hides them from SCIM.
+	SCIMDeleteUser(ctx context.Context, id string) error
 	GoogleGroupMembershipSnapshot(ctx context.Context, userID string) (GoogleGroupMembershipSnapshot, error)
 	ReplaceGoogleGroupMemberships(ctx context.Context, userID string, groups []GoogleGroup, syncedAt time.Time) error
 	RecordGoogleGroupMembershipFailure(ctx context.Context, userID, errorCode string, attemptedAt time.Time) error

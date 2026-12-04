@@ -175,6 +175,13 @@ spec:
                   name: {{ default (include "slashdocs.secretName" .) .Values.approvalWebhook.existingSecret }}
                   key: {{ .Values.approvalWebhook.secretKey }}
             {{- end }}
+            {{- if or .Values.scim.existingSecret .Values.scim.token }}
+            - name: SLASHDOCS_SCIM_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ default (include "slashdocs.secretName" .) .Values.scim.existingSecret }}
+                  key: {{ .Values.scim.tokenKey }}
+            {{- end }}
             {{- if .Values.oidc.issuerURL }}
             - name: SLASHDOCS_OIDC_ISSUER_URL
               value: {{ .Values.oidc.issuerURL | quote }}

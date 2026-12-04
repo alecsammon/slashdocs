@@ -230,6 +230,14 @@ approvalWebhook:
   urlKey: SLASHDOCS_APPROVAL_WEBHOOK_URL
   secretKey: SLASHDOCS_APPROVAL_WEBHOOK_SECRET
 
+# SCIM 2.0 user provisioning at /scim/v2, for Okta, Entra ID and other
+# identity providers. Set token (at least 32 characters, e.g.
+# `openssl rand -hex 32`) or existingSecret to turn it on.
+scim:
+  token: ""
+  existingSecret: ""
+  tokenKey: SLASHDOCS_SCIM_TOKEN
+
 # Optional runtime revision surfaced at /commit.txt.
 commitSha: ""
 

@@ -22,7 +22,7 @@ func (r resolver) ResolveBearerToken(ctx context.Context, h string) (auth.Princi
 	}
 	return auth.Principal{}, auth.ErrUnauthorized
 }
-func (r resolver) ResolveUser(ctx context.Context, id string) (auth.Principal, error) {
+func (r resolver) ResolveActiveUser(ctx context.Context, id string) (auth.Principal, error) {
 	if id == r.p.ID {
 		return r.p, nil
 	}
@@ -53,7 +53,7 @@ type erringResolver struct{ err error }
 func (r erringResolver) ResolveBearerToken(ctx context.Context, h string) (auth.Principal, error) {
 	return auth.Principal{}, r.err
 }
-func (r erringResolver) ResolveUser(ctx context.Context, id string) (auth.Principal, error) {
+func (r erringResolver) ResolveActiveUser(ctx context.Context, id string) (auth.Principal, error) {
 	return auth.Principal{}, r.err
 }
 

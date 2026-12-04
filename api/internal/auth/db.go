@@ -10,7 +10,9 @@ type TokenResolver interface {
 	ResolveBearerToken(ctx context.Context, tokenHash string) (Principal, error)
 }
 type UserResolver interface {
-	ResolveUser(ctx context.Context, id string) (Principal, error)
+	// ResolveActiveUser returns ErrNotFound for a missing user, and for one
+	// whom SCIM deactivated, so their sessions and tokens stop working.
+	ResolveActiveUser(ctx context.Context, id string) (Principal, error)
 }
 
 type DBAuthenticator struct {
@@ -39,7 +41,7 @@ func (a DBAuthenticator) Authenticate(r *http.Request) (*Principal, error) {
 		if ck, err := r.Cookie("slashdocs_session"); err == nil {
 			uid, ok := (SessionCodec{Secret: []byte(a.SessionSecret)}).VerifySession(ck.Value)
 			if ok {
-				p, err := a.Resolver.ResolveUser(r.Context(), uid)
+				p, err := a.Resolver.ResolveActiveUser(r.Context(), uid)
 				if err != nil {
 					// As with bearer auth, only a genuine "not found"
 					// means the session is invalid; surface everything
