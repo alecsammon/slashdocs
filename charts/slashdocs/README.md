@@ -196,6 +196,29 @@ approvalWebhook:
 See [`docs/self-hosting.md`](../../docs/self-hosting.md#approval-events) for
 the payload and the signature.
 
+## SCIM user provisioning
+
+Set `scim` to let an identity provider such as Okta or Entra ID provision
+users at `/scim/v2`, so people can share with colleagues before their first
+sign-in, and deactivated users lose access. The token is stored in the
+chart-managed Secret:
+
+```yaml
+scim:
+  token: "<at least 32 random characters>"
+```
+
+Or keep it in a pre-created Secret:
+
+```yaml
+scim:
+  existingSecret: slashdocs-scim
+  tokenKey: SLASHDOCS_SCIM_TOKEN
+```
+
+See [`docs/self-hosting.md`](../../docs/self-hosting.md#scim-user-provisioning)
+for the identity provider settings.
+
 ## Existing secrets
 
 You can keep secrets outside Helm values:
