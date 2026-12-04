@@ -56,6 +56,9 @@ type Config struct {
 	// programmatic users of server.New retain the existing feature set unless
 	// the application entrypoint explicitly disables labels.
 	DisableLabels bool
+	// SCIMToken turns on SCIM 2.0 user provisioning at /scim/v2. The
+	// identity provider authenticates with it as a bearer token.
+	SCIMToken string
 }
 
 // Server wraps the gin engine.
@@ -112,6 +115,9 @@ type dependencies struct {
 	// safety asks whether a write describes a security incident or holds a
 	// secret. It is nil when the check is off.
 	safety *safety.Checker
+	// scimToken is the bearer token of the SCIM identity provider. SCIM is
+	// off when it is empty.
+	scimToken string
 }
 
 // Option configures the Server.
@@ -205,6 +211,7 @@ func New(cfg Config, opts ...Option) *Server {
 		renderOrigin:         cfg.RenderOrigin,
 		allowedOAuthDomains:  cfg.AllowedOAuthDomains,
 		deployment:           cfg.Deployment,
+		scimToken:            cfg.SCIMToken,
 		orgName:              cfg.OrgName,
 		defaultDocPermission: cfg.DefaultDocPermission,
 		featured:             cfg.Featured,
@@ -314,6 +321,7 @@ func (s *Server) routes(deps dependencies) {
 	mcpOAuth.GET("/authorize", h.mcpAuthorize)
 	mcpOAuth.POST("/authorize", h.mcpAuthorize)
 	registerMCPRoutes(s.engine, deps)
+	registerSCIMRoutes(s.engine, deps)
 	s.engine.GET("/commit.txt", h.commitTXT)
 	s.engine.GET("/version.json", h.versionJSON)
 	s.engine.GET("/install.sh", h.installScript)

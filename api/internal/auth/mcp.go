@@ -50,7 +50,7 @@ func (a MCPAuthenticator) Authenticate(r *http.Request) (*Principal, error) {
 		if !ok {
 			return nil, ErrUnauthorized
 		}
-		p, err := a.Users.ResolveUser(r.Context(), userID)
+		p, err := a.Users.ResolveActiveUser(r.Context(), userID)
 		if err != nil {
 			if errors.Is(err, ErrNotFound) {
 				return nil, ErrUnauthorized

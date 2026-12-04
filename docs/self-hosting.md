@@ -278,6 +278,43 @@ authorization-code flow with S256 PKCE.
 For unattended automation, a slashdocs service-account key can be supplied as the
 Bearer token instead of using browser OAuth.
 
+### SCIM user provisioning
+
+Without SCIM, slashdocs learns about a person when they first sign in, so
+nobody can find them in the share dialog or share with their email before
+then. With SCIM, the identity provider (Okta, Entra ID, ...) creates users
+when they are assigned to the app, and deactivates them when they leave.
+
+Set `SLASHDOCS_SCIM_TOKEN` to a random secret of at least 32 characters, for
+example `openssl rand -hex 32`. In the identity provider, set:
+
+- SCIM base URL: `$SLASHDOCS_APP_ORIGIN/scim/v2`
+- Unique identifier: `userName` (an email address)
+- Authentication: HTTP header / bearer token, the value of
+  `SLASHDOCS_SCIM_TOKEN`
+- Actions: create users, update user attributes, deactivate users. Group push
+  is not supported.
+
+What SCIM does in slashdocs:
+
+- A provisioned user is a person who can be found and shared with, before
+  their first sign-in. Their first OIDC sign-in with the same email (in any
+  capitals) becomes that user, with everything already shared with them.
+- A person who signed in before SCIM was set up is found by `userName`, so
+  the identity provider links to them instead of creating a duplicate.
+- Deactivating a user (`active: false`) or deleting them blocks their
+  sign-in, ends their sessions, MCP access tokens and CLI credentials on the
+  next request, and hides them from people search. Their documents, grants
+  and comments stay. Reactivating them, or provisioning the same email
+  again, restores access. Service accounts that they own keep working: move
+  them to another owner first.
+- slashdocs stores `userName`, `externalId`, the primary (or work) email,
+  `displayName` and `name.givenName`/`name.familyName`, and `active`. It
+  ignores other attributes, such as those of the enterprise extension.
+
+Users who are not provisioned can still sign in if
+`SLASHDOCS_ORG_DOMAINS` allows them, as before.
+
 ## Local dev stack (docker compose)
 
 The repository ships a ready-made compose stack —
@@ -677,6 +714,7 @@ text.
 | `SLASHDOCS_DEPLOYMENT`                      | `public`    | `public` or `org`. An org deployment gates login to `SLASHDOCS_ORG_DOMAINS`.                                                                                                                                                                                                                        |
 | `SLASHDOCS_ORG_DOMAINS`                     | unset       | Comma-separated org domains. Required when `SLASHDOCS_DEPLOYMENT=org`; also the login gate.                                                                                                                                                                                                         |
 | `SLASHDOCS_ORG_NAME`                        | unset       | Org display name used in share UI copy (e.g. "Anyone in Razorpay").                                                                                                                                                                                                                                 |
+| `SLASHDOCS_SCIM_TOKEN`                      | unset       | Turns on SCIM 2.0 user provisioning at `/scim/v2`, with this value as the bearer token. At least 32 characters. See [SCIM user provisioning](#scim-user-provisioning).                                                                                                                              |
 | `SLASHDOCS_SLACK_LINK_PREVIEWS`             | `false`     | Set `true` to unfurl document links in Slack. Requires `SLASHDOCS_SLACK_BOT_TOKEN` and `SLASHDOCS_SLACK_SIGNING_SECRET`; startup fails without them. See [Slack link previews](comment-notifications.md#slack-link-previews).                                                                       |
 | `SLASHDOCS_SLACK_SIGNING_SECRET`            | unset       | Slack app signing secret, used to verify `/v1/slack/events` requests. Keep it in your secret store.                                                                                                                                                                                                 |
 | `BLOB_REGION`                               | `us-east-1` | AWS region for the S3 client.                                                                                                                                                                                                                                                                       |

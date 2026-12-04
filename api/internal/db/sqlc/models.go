@@ -379,6 +379,14 @@ type User struct {
 	GoogleSub          pgtype.Text
 	CreatedAt          pgtype.Timestamptz
 	NextNotificationAt pgtype.Timestamptz
+	ScimProvisionedAt  pgtype.Timestamptz
+	ScimDeletedAt      pgtype.Timestamptz
+	ScimExternalID     pgtype.Text
+	ScimUserName       pgtype.Text
+	ScimGivenName      string
+	ScimFamilyName     string
+	DeactivatedAt      pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
 }
 
 type Version struct {

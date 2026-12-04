@@ -35,6 +35,8 @@ const (
 	readTimeout       = 60 * time.Second
 	idleTimeout       = 120 * time.Second
 	shutdownTimeout   = 15 * time.Second
+	// minSCIMTokenLength keeps a guessable SLASHDOCS_SCIM_TOKEN out of production.
+	minSCIMTokenLength = 32
 )
 
 // @title slashdocs API
@@ -230,6 +232,8 @@ type deploymentSettings struct {
 	orgName              string
 	allowedOAuthDomains  []string
 	defaultDocPermission repo.Role
+	// scimToken turns on SCIM user provisioning when it is set.
+	scimToken string
 }
 
 func loadDeploymentSettings() (deploymentSettings, error) {
@@ -249,11 +253,16 @@ func loadDeploymentSettings() (deploymentSettings, error) {
 	if err != nil {
 		return deploymentSettings{}, err
 	}
+	scimToken, err := scimTokenFromEnv()
+	if err != nil {
+		return deploymentSettings{}, err
+	}
 	return deploymentSettings{
 		name:                 deployment,
 		orgName:              os.Getenv("SLASHDOCS_ORG_NAME"),
 		allowedOAuthDomains:  allowedOAuthDomains,
 		defaultDocPermission: defaultDocPermission,
+		scimToken:            scimToken,
 	}, nil
 }
 
@@ -379,7 +388,18 @@ func newApplicationServer(ctx context.Context, store *pgrepo.Store, blobs blob.S
 		GoogleGroupsEnabled:       googleGroups.enabled,
 		GoogleGroupsMembershipTTL: googleGroups.membershipTTL,
 		DisableLabels:             !labelsEnabled,
+		SCIMToken:                 deployment.scimToken,
 	}, options...), nil
+}
+
+// scimTokenFromEnv returns SLASHDOCS_SCIM_TOKEN, which turns on SCIM user
+// provisioning. It refuses a token that is short enough to guess.
+func scimTokenFromEnv() (string, error) {
+	token := os.Getenv("SLASHDOCS_SCIM_TOKEN")
+	if token != "" && len(token) < minSCIMTokenLength {
+		return "", fmt.Errorf("SLASHDOCS_SCIM_TOKEN must be at least %d characters", minSCIMTokenLength)
+	}
+	return token, nil
 }
 
 // serve runs the app until ctx ends. closeStreams ends the open event
